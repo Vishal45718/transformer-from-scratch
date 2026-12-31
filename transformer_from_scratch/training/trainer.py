@@ -10,6 +10,7 @@ from torch.utils.data import DataLoader
 from config import TransformerConfig
 from .checkpoint import resume_training, save_best_checkpoint, save_checkpoint
 from .evaluator import evaluate_model
+from .loss import build_criterion
 from .metrics import MetricsLogger
 from .plotting import plot_metrics
 from .scheduler import noam_scheduler
@@ -27,7 +28,7 @@ def train_model(
     generate_plots: bool = True,
 ) -> None:
     """Train the Transformer with teacher forcing, Adam, Noam LR, and logging."""
-    criterion = nn.CrossEntropyLoss(ignore_index=cfg.pad_id)
+    criterion = build_criterion(pad_id=cfg.pad_id, label_smoothing=cfg.label_smoothing)
     opt = torch.optim.Adam(model.parameters(), lr=1.0, betas=(0.9, 0.98), eps=1e-9)
     sched = noam_scheduler(opt, cfg.d_model, cfg.warmup_steps)
     logger = MetricsLogger(log_dir=log_dir)

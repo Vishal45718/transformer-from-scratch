@@ -31,6 +31,7 @@ class TransformerConfig:
     epochs: int = 8
     warmup_steps: int = 400
     grad_clip: float = 1.0
+    label_smoothing: float = 0.0
     target_acc: float = 0.999
     data_seed: int = 0
     train_seed: int = 42

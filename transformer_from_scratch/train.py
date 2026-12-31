@@ -20,12 +20,20 @@ def main() -> None:
     parser.add_argument("--checkpoint-dir", type=str, default="checkpoints", help="Checkpoint dir.")
     parser.add_argument("--log-dir", type=str, default="logs", help="Directory for CSV logs and plots.")
     parser.add_argument("--epochs", type=int, default=None, help="Override number of training epochs.")
+    parser.add_argument(
+        "--label-smoothing",
+        type=float,
+        default=None,
+        help="Override label smoothing factor in [0.0, 1.0).",
+    )
     parser.add_argument("--no-val", action="store_true", help="Run without validation data.")
     args = parser.parse_args()
 
     cfg = TransformerConfig()
     if args.epochs is not None:
         cfg = replace(cfg, epochs=args.epochs)
+    if args.label_smoothing is not None:
+        cfg = replace(cfg, label_smoothing=args.label_smoothing)
     run_checks()
     torch.manual_seed(cfg.train_seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
