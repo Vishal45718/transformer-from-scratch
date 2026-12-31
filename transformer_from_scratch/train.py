@@ -1,4 +1,6 @@
 """Entry point for running sanity checks and training the Transformer copy task."""
+import argparse
+
 import torch
 from torch.utils.data import DataLoader
 
@@ -11,9 +13,15 @@ from training import train_model
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Train Transformer on the copy task.")
+    parser.add_argument("--resume", type=str, default=None, help="Path to checkpoint to resume.")
+    parser.add_argument("--checkpoint-dir", type=str, default="checkpoints", help="Checkpoint dir.")
+    args = parser.parse_args()
+
     cfg = TransformerConfig()
     run_checks()
     torch.manual_seed(cfg.train_seed)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     train_seqs, test_seqs = make_splits(
         n_train=cfg.n_train,
@@ -36,14 +44,22 @@ def main() -> None:
         dropout=cfg.dropout,
         pad_id=cfg.pad_id,
         max_pe_len=cfg.max_pe_len,
-    )
+    ).to(device)
     print(f"Parameters: {sum(p.numel() for p in model.parameters()):,}")
 
     samples = test_seqs[:3]
     print("\nBEFORE training:")
     show_samples(model, samples)
 
-    train_model(model, loader, test_seqs, cfg=cfg)
+    train_model(
+        model,
+        loader,
+        test_seqs,
+        cfg=cfg,
+        checkpoint_dir=args.checkpoint_dir,
+        resume_path=args.resume,
+        device=device,
+    )
 
     print("\nAFTER training:")
     show_samples(model, samples)
@@ -52,6 +68,7 @@ def main() -> None:
 
     # Attention maps for one example, using teacher forcing on the true target.
     src, tgt_in, _ = collate([(3, 7, 2, 9, 4)])
+    src, tgt_in = src.to(device), tgt_in.to(device)
     model.eval()
     with torch.no_grad():
         model(src, tgt_in)
