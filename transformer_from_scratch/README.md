@@ -48,3 +48,19 @@ python train.py --resume checkpoints/last.pt
 | `beam=8` | 98.5% | 38.33 | 6.49 |
 
 On this copy task checkpoint, larger beam widths did **not** improve exact-match accuracy over greedy decoding, while increasing decoding latency roughly 2× at `beam=8`.
+
+### English-to-French Translation Data Pipeline
+
+A separate translation data pipeline is provided under `data/` without changing the copy-task workflow:
+- `data/tokenizer.py`: Unicode-aware regex `tokenize()` and JSON-serializable `Vocabulary` with special tokens `<pad>` (0), `<bos>` (1), `<eos>` (2), and `<unk>` (3). Supports `min_freq`, `max_size`, `token_to_id`, `id_to_token`, `encode` (with BOS/EOS and truncation), `decode`, `save`, and `load`.
+- `data/translation_dataset.py`: `load_tsv_pairs()`, deterministic `split_translation_pairs()` (train/val/test), `TranslationDataset` (strictly aligned `tgt_in` / `tgt_out` with truncation to `max_len`), and `translation_collate()` (dynamic per-batch padding).
+- `data/en_fr_sample.tsv`: A small 20-pair sample included for immediate local testing.
+
+#### Recommended Public Dataset & Licensing
+- **Dataset**: Tatoeba English–French sentence pairs packaged by ManyThings.org (`https://www.manythings.org/anki/fra-eng.zip`).
+- **License**: CC BY 2.0 FR (Tatoeba Project; attribution required).
+- **Preparation**:
+  1. Download and extract `fra.txt` from the archive above into `transformer_from_scratch/data/fra.txt` (do not commit the full file).
+  2. Start with a small subset (e.g., `load_tsv_pairs("data/fra.txt", max_pairs=5000)`).
+  3. Split into train/val/test using `split_translation_pairs(pairs, train_ratio=0.8, val_ratio=0.1, seed=42)`.
+  4. Build vocabularies from the **train** split only and persist them with `vocab.save(...)`.
