@@ -1,0 +1,23 @@
+# Virtual environments
+.venv/
+venv/
+
+# Python caches and build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+build/
+dist/
+
+# Test and tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Temporary / OS files
+*.tmp
+.DS_Store
+
+# Note: Existing experiment checkpoints and logs under experiments/ are
+# intentionally NOT ignored so benchmark results remain preserved in Git.
