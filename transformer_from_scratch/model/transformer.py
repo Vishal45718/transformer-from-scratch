@@ -1,4 +1,6 @@
 """Full Encoder-Decoder Transformer model."""
+from typing import Optional
+
 import torch
 import torch.nn as nn
 
@@ -21,18 +23,22 @@ class Transformer(nn.Module):
         dropout: float = TransformerConfig.dropout,
         pad_id: int = TransformerConfig.pad_id,
         max_pe_len: int = TransformerConfig.max_pe_len,
+        src_vocab: Optional[int] = None,
+        tgt_vocab: Optional[int] = None,
     ) -> None:
         super().__init__()
         self.pad_id = pad_id
-        self.src_in = InputLayer(vocab, d_model, dropout, max_len=max_pe_len)
-        self.tgt_in = InputLayer(vocab, d_model, dropout, max_len=max_pe_len)
+        src_v = vocab if src_vocab is None else src_vocab
+        tgt_v = vocab if tgt_vocab is None else tgt_vocab
+        self.src_in = InputLayer(src_v, d_model, dropout, max_len=max_pe_len)
+        self.tgt_in = InputLayer(tgt_v, d_model, dropout, max_len=max_pe_len)
         self.encoder = nn.ModuleList(
             EncoderBlock(d_model, n_heads, d_ff, dropout) for _ in range(n_layers)
         )
         self.decoder = nn.ModuleList(
             DecoderBlock(d_model, n_heads, d_ff, dropout) for _ in range(n_layers)
         )
-        self.out = nn.Linear(d_model, vocab)
+        self.out = nn.Linear(d_model, tgt_v)
 
     def make_src_mask(self, src: torch.Tensor) -> torch.Tensor:
         """Return boolean mask of shape (B, 1, 1, S) where True means non-PAD."""

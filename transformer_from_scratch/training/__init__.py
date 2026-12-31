@@ -5,6 +5,7 @@ from .checkpoint import (
     save_best_checkpoint,
     save_checkpoint,
 )
+from .bleu import compute_bleu
 from .evaluator import evaluate_model
 from .loss import LabelSmoothingCrossEntropy, build_criterion
 from .metrics import MetricsLogger
@@ -16,6 +17,7 @@ __all__ = [
     "LabelSmoothingCrossEntropy",
     "MetricsLogger",
     "build_criterion",
+    "compute_bleu",
     "evaluate_model",
     "load_checkpoint",
     "noam_scheduler",
