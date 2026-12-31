@@ -64,3 +64,33 @@ A separate translation data pipeline is provided under `data/` without changing 
   2. Start with a small subset (e.g., `load_tsv_pairs("data/fra.txt", max_pairs=5000)`).
   3. Split into train/val/test using `split_translation_pairs(pairs, train_ratio=0.8, val_ratio=0.1, seed=42)`.
   4. Build vocabularies from the **train** split only and persist them with `vocab.save(...)`.
+
+---
+
+## Decoder-Only GPT-Style Transformer (`gpt/`)
+
+A separate, educational decoder-only GPT-style Transformer is implemented under `gpt/` alongside `train_gpt.py`, without modifying the existing encoder–decoder Transformer.
+
+### Files
+
+- `gpt/config.py`: `GPTConfig` hyperparameters (`vocab_size`, `block_size`, `d_model`, `n_heads`, `n_layers`, `d_ff`, `dropout`)
+- `gpt/model.py`: `causal_self_attention`, `CausalSelfAttention`, `FeedForward` (GELU), `DecoderBlock` (Pre-LayerNorm + residuals), and `GPTLanguageModel` (token & learned positional embeddings, final LayerNorm, LM output projection, and `generate()`)
+- `gpt/data.py`: `CharTokenizer`, `SMALL_TEXT_CORPUS`, `shift_inputs_targets`, and `TextDataset`
+- `train_gpt.py`: Next-token prediction training loop with cross-entropy loss and autoregressive sampling
+- `tests/test_gpt.py`: Unit and integration tests for tensor dimensions, causal masking, forward pass, backpropagation, and autoregressive generation
+
+```bash
+python train_gpt.py --max-steps 300
+```
+
+### Encoder–Decoder Transformer vs. Decoder-Only GPT
+
+| Aspect | Encoder–Decoder Transformer (*Attention Is All You Need*) | Decoder-Only GPT |
+|---|---|---|
+| **Architecture** | Two stacks: an **Encoder** (bidirectional self-attention) and a **Decoder** (causal self-attention + cross-attention) | Single stack of **Decoder blocks** using only **causal self-attention** (no encoder, no cross-attention) |
+| **Attention Masking** | Encoder uses padding mask (attends to all non-pad tokens); Decoder uses causal mask for self-attention plus cross-attention over encoder outputs | Every layer uses a lower-triangular **causal mask** so position *t* only attends to positions `<= t` |
+| **Positional Encoding** | Fixed sinusoidal positional encodings | **Learned** positional embeddings (`nn.Embedding(block_size, d_model)`) |
+| **Normalization & Activation** | Often Post-LN (`x + Sublayer(x)` then `LayerNorm`) and **ReLU** in FFN | **Pre-LayerNorm** (`x + Sublayer(LayerNorm(x))`), **Final LayerNorm** before LM head, and **GELU** in FFN |
+| **Training Objective** | Conditional sequence-to-sequence (`src -> tgt_in -> tgt_out`) | **Next-token prediction** on a single shifted sequence (`inputs = tokens[:-1]`, `targets = tokens[1:]`) |
+| **Primary Use Cases** | Machine translation, sequence copying, summarization (mapping an input sequence to an output sequence) | Autoregressive language modeling, text completion, and open-ended generation |
+
