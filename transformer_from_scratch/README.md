@@ -31,3 +31,20 @@ To resume interrupted training from a checkpoint:
 ```bash
 python train.py --resume checkpoints/last.pt
 ```
+
+### Decoding: Greedy vs. Beam Search
+
+- **Greedy decoding (`greedy_decode`)**: At each decoding step, selects the single highest-probability token (`argmax`). Fast and simple, but cannot recover if an early token choice leads to a suboptimal full sequence.
+- **Beam search (`beam_search_decode`)**: Maintains the top `beam_width` active hypotheses ranked by length-normalized cumulative log-probability (`log_prob / len ** length_penalty`). Completed hypotheses (those emitting `EOS`) are kept without further expansion. Setting `beam_width=1` matches greedy decoding. Currently supports batch size 1.
+
+#### Comparison on the Copy Task (200 unseen sequences, `checkpoints/best.pt`)
+
+| Method | Exact-Match Acc | Avg Time (ms/seq) | Avg Generated Length |
+|--------|----------------:|------------------:|---------------------:|
+| `greedy_decode` | 98.5% | 18.72 | 6.49 |
+| `beam=1` | 98.5% | 18.34 | 6.49 |
+| `beam=2` | 98.5% | 26.30 | 6.49 |
+| `beam=4` | 98.5% | 30.65 | 6.49 |
+| `beam=8` | 98.5% | 38.33 | 6.49 |
+
+On this copy task checkpoint, larger beam widths did **not** improve exact-match accuracy over greedy decoding, while increasing decoding latency roughly 2× at `beam=8`.
