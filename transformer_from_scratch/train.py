@@ -1,6 +1,8 @@
 """Entry point for running sanity checks and training the Transformer copy task."""
 import argparse
 
+from dataclasses import replace
+
 import torch
 from torch.utils.data import DataLoader
 
@@ -16,9 +18,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Train Transformer on the copy task.")
     parser.add_argument("--resume", type=str, default=None, help="Path to checkpoint to resume.")
     parser.add_argument("--checkpoint-dir", type=str, default="checkpoints", help="Checkpoint dir.")
+    parser.add_argument("--log-dir", type=str, default="logs", help="Directory for CSV logs and plots.")
+    parser.add_argument("--epochs", type=int, default=None, help="Override number of training epochs.")
+    parser.add_argument("--no-val", action="store_true", help="Run without validation data.")
     args = parser.parse_args()
 
     cfg = TransformerConfig()
+    if args.epochs is not None:
+        cfg = replace(cfg, epochs=args.epochs)
     run_checks()
     torch.manual_seed(cfg.train_seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -51,12 +58,14 @@ def main() -> None:
     print("\nBEFORE training:")
     show_samples(model, samples)
 
+    val_seqs = None if args.no_val else test_seqs
     train_model(
         model,
         loader,
-        test_seqs,
+        val_seqs,
         cfg=cfg,
         checkpoint_dir=args.checkpoint_dir,
+        log_dir=args.log_dir,
         resume_path=args.resume,
         device=device,
     )
