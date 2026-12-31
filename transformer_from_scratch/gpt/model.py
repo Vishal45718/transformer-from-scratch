@@ -16,6 +16,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from gpt.config import GPTConfig
+from gpt.decoding import sample_next_token
 
 
 def causal_self_attention(
@@ -199,42 +200,76 @@ class GPTLanguageModel(nn.Module):
         self,
         idx: torch.Tensor,
         max_new_tokens: int,
+        do_sample: bool = True,
         temperature: float = 1.0,
         top_k: Optional[int] = None,
+        top_p: Optional[float] = None,
+        eos_token_id: Optional[int] = None,
+        seed: Optional[int] = None,
     ) -> torch.Tensor:
-        """Autoregressively generate max_new_tokens tokens conditioned on idx.
+        """Autoregressively generate up to max_new_tokens tokens conditioned on idx.
 
         Args:
             idx: Conditioning prompt token IDs of shape (B, T).
-            max_new_tokens: Number of new tokens to append.
-            temperature: Softmax temperature (> 0). Use 0.0 for greedy argmax.
+            max_new_tokens: Maximum number of new tokens to append (>= 0).
+            do_sample: If False (or temperature == 0.0), use greedy argmax decoding.
+            temperature: Softmax temperature (> 0 for sampling; 0.0 triggers greedy).
             top_k: If set, restrict sampling to the top_k highest-probability tokens.
+            top_p: If set in (0.0, 1.0], restrict sampling to the smallest nucleus
+                of tokens with cumulative probability >= top_p.
+            eos_token_id: Optional end-of-sequence token ID. Generation stops early
+                once every sequence in the batch has emitted eos_token_id.
+            seed: Optional random seed for reproducible sampling via a local Generator.
 
         Returns:
-            Extended token sequence of shape (B, T + max_new_tokens).
+            Extended token sequence of shape (B, T + generated_len).
         """
+        if max_new_tokens < 0:
+            raise ValueError(f"max_new_tokens must be >= 0, got {max_new_tokens}")
+        if max_new_tokens == 0:
+            return idx.clone()
+
+        generator = None
+        if seed is not None:
+            generator = torch.Generator(device=idx.device)
+            generator.manual_seed(seed)
+
         was_training = self.training
         self.eval()
+
+        finished = (
+            torch.zeros(idx.size(0), dtype=torch.bool, device=idx.device)
+            if eos_token_id is not None
+            else None
+        )
 
         for _ in range(max_new_tokens):
             # Crop context to the last block_size tokens if sequence grows longer
             idx_cond = idx[:, -self.config.block_size :]
-            logits = self(idx_cond)  # (B, T_cond, vocab_size)
-            next_logits = logits[:, -1, :]  # (B, vocab_size)
+            next_logits = self(idx_cond)[:, -1, :]  # (B, vocab_size)
 
-            if temperature == 0.0:
-                next_token = torch.argmax(next_logits, dim=-1, keepdim=True)
+            next_token = sample_next_token(
+                next_logits,
+                do_sample=do_sample,
+                temperature=temperature,
+                top_k=top_k,
+                top_p=top_p,
+                generator=generator,
+            )
+
+            if finished is not None and eos_token_id is not None:
+                # Keep already-finished batch items at eos_token_id
+                next_token = torch.where(
+                    finished.unsqueeze(-1),
+                    torch.full_like(next_token, eos_token_id),
+                    next_token,
+                )
+                finished = finished | (next_token.squeeze(-1) == eos_token_id)
+                idx = torch.cat((idx, next_token), dim=1)
+                if finished.all():
+                    break
             else:
-                scaled_logits = next_logits / temperature
-                if top_k is not None:
-                    v, _ = torch.topk(scaled_logits, min(top_k, scaled_logits.size(-1)))
-                    scaled_logits = scaled_logits.masked_fill(
-                        scaled_logits < v[:, [-1]], float("-inf")
-                    )
-                probs = F.softmax(scaled_logits, dim=-1)
-                next_token = torch.multinomial(probs, num_samples=1)
-
-            idx = torch.cat((idx, next_token), dim=1)
+                idx = torch.cat((idx, next_token), dim=1)
 
         if was_training:
             self.train()

@@ -44,10 +44,40 @@ def evaluate_loss(
     return sum(losses) / max(1, len(losses))
 
 
+def compare_decoding_strategies(
+    model: GPTLanguageModel,
+    tokenizer: CharTokenizer,
+    prompt_text: str,
+    device: torch.device,
+    max_new_tokens: int = 120,
+    seed: int = 42,
+) -> Dict[str, str]:
+    """Generate and print outputs across greedy, temperature, top-k, and top-p."""
+    prompt_ids = torch.tensor([tokenizer.encode(prompt_text)], dtype=torch.long, device=device)
+    strategies = [
+        ("Greedy (do_sample=False)", dict(do_sample=False)),
+        ("Temperature (T=0.5)", dict(do_sample=True, temperature=0.5, seed=seed)),
+        ("Temperature (T=1.3)", dict(do_sample=True, temperature=1.3, seed=seed)),
+        ("Top-k (T=0.8, k=5)", dict(do_sample=True, temperature=0.8, top_k=5, seed=seed)),
+        ("Top-p (T=0.8, p=0.9)", dict(do_sample=True, temperature=0.8, top_p=0.9, seed=seed)),
+    ]
+
+    outputs: Dict[str, str] = {}
+    print("\n=== Decoding Strategy Comparison ===")
+    for label, kwargs in strategies:
+        out_ids = model.generate(prompt_ids, max_new_tokens=max_new_tokens, **kwargs)
+        decoded = tokenizer.decode(out_ids[0].tolist())
+        outputs[label] = decoded
+        print(f"\n[{label}]\n{decoded}")
+    print("\n====================================")
+    return outputs
+
+
 def train_gpt(
     text: str = SMALL_TEXT_CORPUS,
     config: Optional[GPTConfig] = None,
     device_str: Optional[str] = None,
+    max_new_tokens: int = 120,
 ) -> Dict[str, object]:
     """Train GPTLanguageModel on text and return model, tokenizer, and metrics."""
     base_cfg = config or GPTConfig()
@@ -108,21 +138,23 @@ def train_gpt(
                 f"train_loss={loss.item():.4f} | val_loss={val_loss:.4f}"
             )
 
-    # Autoregressive sample generation
+    # Compare autoregressive decoding strategies
     prompt_text = text[:16]
-    prompt_ids = torch.tensor([tokenizer.encode(prompt_text)], dtype=torch.long, device=device)
-    generated_ids = model.generate(prompt_ids, max_new_tokens=120, temperature=0.8, top_k=20)
-    sample = tokenizer.decode(generated_ids[0].tolist())
-    print("\n--- Autoregressive Sample ---")
-    print(sample)
-    print("-----------------------------")
+    samples = compare_decoding_strategies(
+        model,
+        tokenizer,
+        prompt_text=prompt_text,
+        device=device,
+        max_new_tokens=max_new_tokens,
+        seed=cfg.seed,
+    )
 
     return {
         "model": model,
         "tokenizer": tokenizer,
         "config": cfg,
         "history": history,
-        "sample": sample,
+        "samples": samples,
     }
 
 
@@ -130,11 +162,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Train decoder-only GPT on a text corpus.")
     parser.add_argument("--text-file", type=Path, default=None, help="Optional path to .txt corpus")
     parser.add_argument("--max-steps", type=int, default=300, help="Number of training steps")
+    parser.add_argument("--max-new-tokens", type=int, default=120, help="Tokens to generate")
     args = parser.parse_args()
 
     text = args.text_file.read_text(encoding="utf-8") if args.text_file else SMALL_TEXT_CORPUS
     cfg = GPTConfig(max_steps=args.max_steps)
-    train_gpt(text=text, config=cfg)
+    train_gpt(text=text, config=cfg, max_new_tokens=args.max_new_tokens)
 
 
 if __name__ == "__main__":

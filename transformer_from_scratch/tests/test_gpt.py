@@ -4,6 +4,7 @@ import torch
 
 from gpt.config import GPTConfig
 from gpt.data import SMALL_TEXT_CORPUS, CharTokenizer, TextDataset, shift_inputs_targets
+from gpt.decoding import logits_to_probs, sample_next_token
 from gpt.model import (
     CausalSelfAttention,
     DecoderBlock,
@@ -175,3 +176,108 @@ def test_autoregressive_generation():
     out_sampled = model.generate(prompt, max_new_tokens=6, temperature=1.0, top_k=5)
     assert out_sampled.shape == (1, 10)
     assert torch.equal(out_sampled[:, :4], prompt)
+
+
+def test_probability_distribution_normalization_and_filtering():
+    """Verify temperature, top-k, top-p probability normalization and invalid-input guards."""
+    logits = torch.tensor([[3.0, 2.0, 1.0, 0.0, -2.0]])
+
+    # Temperature scaling: lower temp sharpens, higher temp flattens
+    p_low = logits_to_probs(logits, temperature=0.5)
+    p_mid = logits_to_probs(logits, temperature=1.0)
+    p_high = logits_to_probs(logits, temperature=2.0)
+    for p in (p_low, p_mid, p_high):
+        assert torch.isfinite(p).all()
+        assert (p >= 0.0).all()
+        assert torch.allclose(p.sum(dim=-1), torch.ones(1))
+    assert p_low[0, 0] > p_mid[0, 0] > p_high[0, 0]
+
+    # Top-k filtering keeps exactly k non-zero probabilities for distinct logits
+    p_topk = logits_to_probs(logits, temperature=1.0, top_k=2)
+    assert torch.allclose(p_topk.sum(dim=-1), torch.ones(1))
+    assert (p_topk > 0).sum().item() == 2
+    assert torch.all(p_topk[0, 2:] == 0.0)
+
+    # Top-p (nucleus) filtering keeps minimal set with cumulative prob >= top_p
+    p_base = logits_to_probs(logits, temperature=1.0)
+    # Top 2 tokens in p_base: let's test top_p=0.85 vs very small top_p=1e-6
+    p_topp = logits_to_probs(logits, temperature=1.0, top_p=0.85)
+    assert torch.allclose(p_topp.sum(dim=-1), torch.ones(1))
+    assert (p_topp > 0).sum().item() >= 1
+    assert (p_topp > 0).sum().item() <= logits.size(-1)
+    assert p_base[0, 0] < 0.85  # ensures nucleus includes at least 2 tokens
+    assert (p_topp > 0).sum().item() >= 2
+
+    # Even with tiny top_p, the highest-probability token is always kept (valid dist)
+    p_tiny = logits_to_probs(logits, temperature=1.0, top_p=1e-6)
+    assert torch.allclose(p_tiny.sum(dim=-1), torch.ones(1))
+    assert (p_tiny > 0).sum().item() == 1
+    assert p_tiny[0, 0] == 1.0
+
+    # Combined top-k + top-p remains a valid normalized distribution
+    p_combo = logits_to_probs(logits, temperature=0.8, top_k=3, top_p=0.9)
+    assert torch.isfinite(p_combo).all()
+    assert torch.allclose(p_combo.sum(dim=-1), torch.ones(1))
+
+    # Invalid arguments and invalid logits must raise ValueError
+    with pytest.raises(ValueError):
+        logits_to_probs(logits, temperature=0.0)
+    with pytest.raises(ValueError):
+        logits_to_probs(logits, temperature=-1.0)
+    with pytest.raises(ValueError):
+        logits_to_probs(logits, top_k=0)
+    with pytest.raises(ValueError):
+        logits_to_probs(logits, top_p=0.0)
+    with pytest.raises(ValueError):
+        logits_to_probs(logits, top_p=1.5)
+    with pytest.raises(ValueError):
+        logits_to_probs(torch.full((1, 5), float("-inf")))
+    with pytest.raises(ValueError):
+        logits_to_probs(torch.tensor([[float("nan"), 1.0, 2.0]]))
+
+
+def test_deterministic_greedy_and_seeded_reproducibility():
+    """Greedy decoding matches step-by-step argmax; seeded sampling is reproducible."""
+    torch.manual_seed(123)
+    cfg = _small_config(block_size=12, vocab_size=20)
+    model = GPTLanguageModel(cfg).eval()
+    prompt = torch.tensor([[2, 5, 8]])
+
+    # Greedy via do_sample=False and temperature=0.0 must match manual argmax loop
+    g1 = model.generate(prompt, max_new_tokens=5, do_sample=False)
+    g2 = model.generate(prompt, max_new_tokens=5, temperature=0.0)
+    assert torch.equal(g1, g2)
+
+    manual = prompt.clone()
+    with torch.no_grad():
+        for _ in range(5):
+            next_tok = torch.argmax(model(manual)[:, -1, :], dim=-1, keepdim=True)
+            manual = torch.cat((manual, next_tok), dim=1)
+    assert torch.equal(g1, manual)
+
+    # Reproducible sampling with seed (even with top_k and top_p)
+    s1 = model.generate(prompt, max_new_tokens=8, temperature=0.9, top_k=6, top_p=0.9, seed=99)
+    s2 = model.generate(prompt, max_new_tokens=8, temperature=0.9, top_k=6, top_p=0.9, seed=99)
+    assert torch.equal(s1, s2)
+
+    # sample_next_token respects do_sample=False
+    logits = torch.tensor([[0.1, 2.5, 0.3], [1.9, 0.2, 0.4]])
+    assert torch.equal(sample_next_token(logits, do_sample=False), torch.tensor([[1], [0]]))
+
+
+def test_eos_stopping_behavior():
+    """Generation stops early once all sequences emit eos_token_id."""
+    cfg = _small_config(block_size=12, vocab_size=10)
+    model = GPTLanguageModel(cfg).eval()
+    eos_id = 4
+
+    # Force lm_head bias/weights so token eos_id is always argmax
+    with torch.no_grad():
+        model.lm_head.weight.zero_()
+        model.lm_head.weight[eos_id].fill_(1.0)
+        model.ln_f.bias.fill_(1.0)
+
+    prompt = torch.tensor([[1, 2]])
+    out = model.generate(prompt, max_new_tokens=10, do_sample=False, eos_token_id=eos_id)
+    assert out.shape == (1, 3)  # stopped immediately after emitting 1 EOS token
+    assert out[0, -1].item() == eos_id
